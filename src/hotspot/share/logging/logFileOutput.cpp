@@ -195,6 +195,19 @@ bool LogFileOutput::set_option(const char* key, const char* value, outputStream*
   return success;
 }
 
+class RotationLocker : public StackObj {
+  Semaphore& _sem;
+
+ public:
+  RotationLocker(Semaphore& sem) : _sem(sem) {
+    sem.wait();
+  }
+
+  ~RotationLocker() {
+    _sem.signal();
+  }
+};
+
 bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
   if (!parse_options(options, errstream)) {
     return false;
@@ -237,7 +250,12 @@ bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
     increment_file_count();
   }
 
-  _stream = os::fopen(_file_name, FileOpenMode);
+  {
+    // The output may already be in use by other threads when reinitialized on restore.
+    RotationLocker lock(_rotation_semaphore);
+    _stream = os::fopen(_file_name, FileOpenMode);
+  }
+
   if (_stream == nullptr) {
     errstream->print_cr("Error opening log file '%s': %s",
                         _file_name, os::strerror(errno));
@@ -251,19 +269,6 @@ bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
 
   return true;
 }
-
-class RotationLocker : public StackObj {
-  Semaphore& _sem;
-
- public:
-  RotationLocker(Semaphore& sem) : _sem(sem) {
-    sem.wait();
-  }
-
-  ~RotationLocker() {
-    _sem.signal();
-  }
-};
 
 int LogFileOutput::write_blocking(const LogDecorations& decorations, const char* msg) {
   RotationLocker lock(_rotation_semaphore);
@@ -492,35 +497,18 @@ void LogFileOutput::close() {
 }
 
 void LogFileOutput::reopen() {
-  // Other threads may still write to or rotate this output while CRaC reopens it.
-  RotationLocker lock(_rotation_semaphore);
-
   assert(_stream == nullptr, "reopening an already opened log file");
 
-  // Open the active log file using the same stream as before
   jlong the_time = os::javaTimeMillis();
   LogFileOutput::set_file_name_parameters(the_time);
   FREE_C_HEAP_ARRAY(_file_name);
+  FREE_C_HEAP_ARRAY(_archive_name);
+  _archive_name = nullptr;
   _file_name = make_file_name(_name + strlen(Prefix), _pid_str, _vm_start_time_str);
-  if (_file_count > 0) {
-    FREE_C_HEAP_ARRAY(_archive_name);
-    _archive_name_len = 2 + strlen(_file_name) + _file_count_max_digits;
-    _archive_name = NEW_C_HEAP_ARRAY(char, _archive_name_len, mtLogging);
-    _archive_name[0] = 0;
-  }
-  _stream = os::fopen(_file_name, FileOpenMode);
+  _current_size = 0;
+  initialize("", tty);
   if (_stream == nullptr) {
-    jio_fprintf(defaultStream::error_stream(), "Could not reopen log file '%s' (%s).\n",
-                _file_name, os::strerror(errno));
-    return;
-  }
-
-  // A restored process may have opened a different file (e.g. %p or %t in the name)
-  // and the new log file may have a different size.
-  struct stat st;
-  if (::fstat(fd_get(), &st) == 0) {
-    _current_size = (size_t)st.st_size;
-  } else {
-    _current_size = 0;
+    jio_fprintf(defaultStream::error_stream(), "Could not reopen log file '%s'.\n",
+                _file_name);
   }
 }

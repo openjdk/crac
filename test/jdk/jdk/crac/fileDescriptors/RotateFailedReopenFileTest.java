@@ -26,28 +26,25 @@ import jdk.test.lib.crac.CracBuilder;
 import jdk.test.lib.crac.CracTest;
 import jdk.test.lib.crac.CracEngine;
 import jdk.test.lib.crac.CracTestArg;
-
-import java.nio.file.Files;
+import jdk.test.lib.dcmd.JMXExecutor;
+import jdk.test.lib.Utils;
 import java.nio.file.Path;
-
-import java.lang.management.ManagementFactory;
-import javax.management.ObjectName;
+import java.nio.file.Files;
 
 /**
  * @test
- * @library /test/lib
- * @modules java.base/jdk.internal.crac:+open
- * @requires (os.family == "linux")
+ * @bug 8398441
  * @summary Manual log rotation around checkpoint/restore must not crash
  *          when the log file cannot be reopened during restore.
+ * @requires (os.family != "windows")
+ * @library /test/lib
  * @build RotateFailedReopenFileTest
  * @run driver jdk.test.lib.crac.CracTest
  */
 public class RotateFailedReopenFileTest implements CracTest {
     private static final String POST_RESTORE_DONE = "Post-restore rotation done";
     private static final String LOG_REOPEN_FAILED = "Could not reopen log file";
-    private static final String HOTSPOT_DIAGNOSTIC_MXBEAN_NAME =
-        "com.sun.management:type=DiagnosticCommand";
+    private static final String EXCEPTION_MARKER = "Exception";
     private static final String LOG_FILE_NAME = "gc.log";
 
     @CracTestArg(value = 0, optional = true)
@@ -55,31 +52,27 @@ public class RotateFailedReopenFileTest implements CracTest {
 
     @Override
     public void test() throws Exception {
-        Path dir = Files.createTempDirectory("failed-reopen");
+        Path dir = Utils.createTempDirectory("failed-reopen");
         Path log = dir.resolve(LOG_FILE_NAME);
         new CracBuilder()
                 .engine(CracEngine.SIMULATE)
                 .args(CracTest.args(dir.toString()))
-                .vmOption("-Xlog:gc*=info:file=" + log + "::filecount=4")
+                .vmOption("-Xlog:gc*=info:file=" + log)
                 .doCheckpointToAnalyze()
                 .shouldHaveExitValue(0)
                 .shouldContain(LOG_REOPEN_FAILED)
-                .shouldContain(POST_RESTORE_DONE);
+                .shouldContain(POST_RESTORE_DONE)
+                .shouldNotContain(EXCEPTION_MARKER);
     }
 
     @Override
     public void exec() throws Exception {
-        // Delete log file and its dir, so reopen fails.
+        // Move the log directory away so reopening the log file fails.
         Path dir = Path.of(logDir);
-        Files.deleteIfExists(dir.resolve(LOG_FILE_NAME));
-        Files.deleteIfExists(dir);
+        Files.move(dir, dir.resolveSibling(dir.getFileName() + "-moved"));
         CRaCMXBean.getCRaCMXBean().checkpointRestore();
-        ObjectName name = new ObjectName(HOTSPOT_DIAGNOSTIC_MXBEAN_NAME);
-        String[] vmLogArg = {"rotate"};
-        Object[] dcmdArgs = {vmLogArg};
-        String[] signature = {String[].class.getName()};
-        ManagementFactory.getPlatformMBeanServer()
-                .invoke(name, "vmLog", dcmdArgs, signature);
+        System.gc();
+        new JMXExecutor().execute("VM.log rotate");
         System.out.println(POST_RESTORE_DONE);
     }
 }

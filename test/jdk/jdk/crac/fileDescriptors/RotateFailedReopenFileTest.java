@@ -36,6 +36,8 @@ import java.nio.file.Files;
  * @bug 8398441
  * @summary Manual log rotation around checkpoint/restore must not crash
  *          when the log file cannot be reopened during restore.
+ * @comment The test moves away a directory holding a file which is
+ *          currently opened by JVM and Windows doesn't allow that.
  * @requires (os.family != "windows")
  * @library /test/lib
  * @build RotateFailedReopenFileTest

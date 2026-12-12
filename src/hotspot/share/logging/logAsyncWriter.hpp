@@ -167,8 +167,8 @@ class AsyncLogWriter : public NonJavaThread {
   // This allows a producer to await progress from the consumer thread (by only releasing the producer lock)), whilst preventing all other producers from progressing.
   PlatformMonitor _producer_lock;
   PlatformMonitor _consumer_lock;
-  // for asynchronous thread run()
-  PlatformMonitor _block_async;
+  // set during checkpoint so logging becomes synchronous
+  bool _stop_requested;
   bool _data_available;
   // _initialized is set to true if the constructor succeeds
   volatile bool _initialized;
@@ -202,6 +202,7 @@ class AsyncLogWriter : public NonJavaThread {
   }
 
   static bool is_enqueue_allowed();
+  inline bool stop_requested() const;
 
 public:
   static bool enqueue(LogFileStreamOutput& output, const LogDecorations& decorations, const char* msg);
@@ -210,8 +211,8 @@ public:
   static AsyncLogWriter* instance();
   static void initialize();
   static void flush();
-  void stop();
-  void resume();
+  static void stop();
+  static void resume();
 
   const char* name() const override { return "AsyncLog Thread"; }
 };

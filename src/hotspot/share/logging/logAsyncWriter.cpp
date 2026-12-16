@@ -184,6 +184,9 @@ bool AsyncLogWriter::enqueue(LogFileStreamOutput& output, const LogDecorations& 
   }
 
   ProducerLocker plocker;
+  if (AsyncLogWriter::instance()->stop_requested()) {
+    return false;
+  }
 
 #ifdef ASSERT
   if (TestingAsyncLoggingDeathTest || TestingAsyncLoggingDeathTestNoCrash) {
@@ -204,6 +207,9 @@ bool AsyncLogWriter::enqueue(LogFileStreamOutput& output, LogMessageBuffer::Iter
 
   // If we get here we know the AsyncLogWriter is initialized.
   ProducerLocker plocker;
+  if (AsyncLogWriter::instance()->stop_requested()) {
+    return false;
+  }
   for (; !msg_iterator.is_at_end(); msg_iterator++) {
     AsyncLogWriter::instance()->enqueue_locked(&output, msg_iterator.decorations(), msg_iterator.message());
   }
@@ -214,7 +220,7 @@ AsyncLogWriter::AsyncLogWriter()
 : _flush_sem(0),
   _producer_lock(),
   _consumer_lock(),
-  _block_async(),
+  _stop_requested(false),
   _data_available(false),
   _initialized(false),
   _stats(),
@@ -293,9 +299,6 @@ void AsyncLogWriter::run() {
 
     bool saw_flush_token = write(snapshot);
 
-    _block_async.lock();
-    _block_async.unlock();
-
     // Any stalled message must be written *after* the buffer has been written.
     // This is because we try hard to output messages in program-order.
     if (_stalled_message != nullptr) {
@@ -340,6 +343,10 @@ AsyncLogWriter* AsyncLogWriter::instance() {
   return _instance;
 }
 
+bool AsyncLogWriter::stop_requested() const {
+  return _stop_requested;
+}
+
 // Inserts a flush token into the async output buffer and waits until the AsyncLog thread
 // signals that it has seen it and completed all dequeued message processing.
 // This method is not MT-safe in itself, but is guarded by another lock in the usual
@@ -360,10 +367,15 @@ void AsyncLogWriter::flush() {
 }
 
 void AsyncLogWriter::stop() {
-  _block_async.lock();
-  flush();
+  if (_instance != nullptr) {
+    ProducerLocker plocker;
+    _instance->_stop_requested = true;
+  }
 }
 
 void AsyncLogWriter::resume() {
-  _block_async.unlock();
+  if (_instance != nullptr) {
+    ProducerLocker plocker;
+    _instance->_stop_requested = false;
+  }
 }

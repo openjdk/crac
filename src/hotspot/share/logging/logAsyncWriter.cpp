@@ -184,7 +184,7 @@ bool AsyncLogWriter::enqueue(LogFileStreamOutput& output, const LogDecorations& 
   }
 
   ProducerLocker plocker;
-  if (AsyncLogWriter::instance()->stop_requested()) {
+  if (_instance->_stop_requested) {
     return false;
   }
 
@@ -207,7 +207,7 @@ bool AsyncLogWriter::enqueue(LogFileStreamOutput& output, LogMessageBuffer::Iter
 
   // If we get here we know the AsyncLogWriter is initialized.
   ProducerLocker plocker;
-  if (AsyncLogWriter::instance()->stop_requested()) {
+  if (_instance->_stop_requested) {
     return false;
   }
   for (; !msg_iterator.is_at_end(); msg_iterator++) {
@@ -341,10 +341,6 @@ void AsyncLogWriter::initialize() {
 
 AsyncLogWriter* AsyncLogWriter::instance() {
   return _instance;
-}
-
-bool AsyncLogWriter::stop_requested() const {
-  return _stop_requested;
 }
 
 // Inserts a flush token into the async output buffer and waits until the AsyncLog thread

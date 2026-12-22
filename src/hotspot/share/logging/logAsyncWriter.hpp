@@ -202,7 +202,6 @@ class AsyncLogWriter : public NonJavaThread {
   }
 
   static bool is_enqueue_allowed();
-  inline bool stop_requested() const;
 
 public:
   static bool enqueue(LogFileStreamOutput& output, const LogDecorations& decorations, const char* msg);

@@ -88,8 +88,7 @@ public class AsyncLoggingTest implements CracTest {
                 .engine(CracEngine.SIMULATE)
                 .vmOption("-Xlog:async:" + asyncMode);
         if (tinyBuffer) {
-            builder.vmOption("-Xlog:gc*=info:file=gc.log")
-                    .vmOption("-Xlog:crac=info")
+            builder.vmOption("-Xlog:crac=info")
                     .vmOption("-XX:AsyncLogBufferSize=192");
         }
         builder.doCheckpointToAnalyze()

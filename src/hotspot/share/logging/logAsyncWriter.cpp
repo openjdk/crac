@@ -364,7 +364,7 @@ void AsyncLogWriter::flush() {
 
 void AsyncLogWriter::stop() {
   if (_instance != nullptr) {
-    // We wait under producer lock to stop other producers from 
+    // We wait under producer lock to stop other producers from
     // enqueueing till everything is flushed, otherwise messages
     // queued after the token could be overtaken by a later
     // synchronous write, or dropped when the outputs close.

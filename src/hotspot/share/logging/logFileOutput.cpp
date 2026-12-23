@@ -195,6 +195,19 @@ bool LogFileOutput::set_option(const char* key, const char* value, outputStream*
   return success;
 }
 
+class RotationLocker : public StackObj {
+  Semaphore& _sem;
+
+ public:
+  RotationLocker(Semaphore& sem) : _sem(sem) {
+    sem.wait();
+  }
+
+  ~RotationLocker() {
+    _sem.signal();
+  }
+};
+
 bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
   if (!parse_options(options, errstream)) {
     return false;
@@ -237,7 +250,12 @@ bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
     increment_file_count();
   }
 
-  _stream = os::fopen(_file_name, FileOpenMode);
+  {
+    // The output may already be in use by other threads when reinitialized on restore.
+    RotationLocker lock(_rotation_semaphore);
+    _stream = os::fopen(_file_name, FileOpenMode);
+  }
+
   if (_stream == nullptr) {
     errstream->print_cr("Error opening log file '%s': %s",
                         _file_name, os::strerror(errno));
@@ -251,19 +269,6 @@ bool LogFileOutput::initialize(const char* options, outputStream* errstream) {
 
   return true;
 }
-
-class RotationLocker : public StackObj {
-  Semaphore& _sem;
-
- public:
-  RotationLocker(Semaphore& sem) : _sem(sem) {
-    sem.wait();
-  }
-
-  ~RotationLocker() {
-    _sem.signal();
-  }
-};
 
 int LogFileOutput::write_blocking(const LogDecorations& decorations, const char* msg) {
   RotationLocker lock(_rotation_semaphore);
@@ -309,6 +314,11 @@ int LogFileOutput::write(LogMessageBuffer::Iterator msg_iterator) {
   }
 
   RotationLocker lock(_rotation_semaphore);
+  if (_stream == nullptr) {
+    // close() for a CRaC checkpoint may have run since the unlocked check above.
+    return 0;
+  }
+
   int written = LogFileStreamOutput::write(msg_iterator);
   if (written > 0) {
     _current_size += written;
@@ -349,6 +359,11 @@ void LogFileOutput::force_rotate() {
 }
 
 void LogFileOutput::rotate() {
+  if (_stream == nullptr) {
+    // The stream is null after a failed rotation or a failed reopen on CRaC restore.
+    return;
+  }
+
   if (fclose(_stream)) {
     jio_fprintf(defaultStream::error_stream(), "Error closing file '%s' during log rotation (%s).\n",
                 _file_name, os::strerror(errno));
@@ -469,6 +484,8 @@ int LogFileOutput::fd_get() const {
 }
 
 void LogFileOutput::close() {
+  // Other threads may still write to or rotate this output while CRaC closes it.
+  RotationLocker lock(_rotation_semaphore);
   if (_stream == nullptr) {
     return;
   }
@@ -482,18 +499,16 @@ void LogFileOutput::close() {
 void LogFileOutput::reopen() {
   assert(_stream == nullptr, "reopening an already opened log file");
 
-  // Open the active log file using the same stream as before
   jlong the_time = os::javaTimeMillis();
   LogFileOutput::set_file_name_parameters(the_time);
   FREE_C_HEAP_ARRAY(_file_name);
+  FREE_C_HEAP_ARRAY(_archive_name);
+  _archive_name = nullptr;
   _file_name = make_file_name(_name + strlen(Prefix), _pid_str, _vm_start_time_str);
-  _stream = os::fopen(_file_name, FileOpenMode);
+  _current_size = 0;
+  initialize("", tty);
   if (_stream == nullptr) {
-    jio_fprintf(defaultStream::error_stream(), "Could not reopen log file '%s' (%s).\n",
-                _file_name, os::strerror(errno));
-    return;
+    jio_fprintf(defaultStream::error_stream(), "Could not reopen log file '%s'.\n",
+                _file_name);
   }
-
-  // _current_size still keeps how much data we wrote for the rotation purposes.
-  // The log file may contain more data now.
 }

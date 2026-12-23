@@ -364,7 +364,18 @@ void AsyncLogWriter::flush() {
 
 void AsyncLogWriter::stop() {
   if (_instance != nullptr) {
+    // We wait under producer lock to stop other producers from 
+    // enqueueing till everything is flushed, otherwise messages
+    // queued after the token could be overtaken by a later
+    // synchronous write, or dropped when the outputs close.
     ProducerLocker plocker;
+    {
+      ConsumerLocker clocker;
+      _instance->_buffer->push_flush_token();
+      _instance->_data_available = true;
+      clocker.notify();
+    }
+    _instance->_flush_sem.wait();
     _instance->_stop_requested = true;
   }
 }

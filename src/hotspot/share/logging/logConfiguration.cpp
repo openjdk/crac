@@ -756,7 +756,6 @@ bool LogConfiguration::is_fd_used(int fd) {
 
 void LogConfiguration::close() {
   ConfigurationLock cl;
-  AsyncLogWriter::flush();
   AsyncLogWriter::stop();
   for (size_t i = 0; i < _n_outputs; i++) {
     _outputs[i]->close();

@@ -755,15 +755,19 @@ bool LogConfiguration::is_fd_used(int fd) {
 }
 
 void LogConfiguration::close() {
+  ConfigurationLock cl;
+  AsyncLogWriter::stop();
   for (size_t i = 0; i < _n_outputs; i++) {
     _outputs[i]->close();
   }
 }
 
 void LogConfiguration::reopen() {
+  ConfigurationLock cl;
   for (size_t i = 0; i < _n_outputs; i++) {
     _outputs[i]->reopen();
   }
+  AsyncLogWriter::resume();
 }
 
 LogConfiguration::AsyncMode LogConfiguration::_async_mode = AsyncMode::Off;

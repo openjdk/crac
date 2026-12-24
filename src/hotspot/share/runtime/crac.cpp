@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2023, Azul Systems, Inc. All rights reserved.
+ * Copyright (c) 2023, 2026, Azul Systems, Inc. All rights reserved.
  * DO NOT ALTER OR REMOVE COPYRIGHT NOTICES OR THIS FILE HEADER.
  *
  * This code is free software; you can redistribute it and/or modify it
@@ -28,7 +28,6 @@
 #include "jfr/jfr.hpp"
 #include "jvm.h"
 #include "logging/log.hpp"
-#include "logging/logAsyncWriter.hpp"
 #include "logging/logConfiguration.hpp"
 #include "memory/allocation.hpp"
 #include "memory/oopFactory.hpp"
@@ -759,10 +758,6 @@ Handle crac::checkpoint(jarray fd_arr, jobjectArray obj_arr, bool dry_run, jlong
 
   JFR_ONLY(Jfr::before_checkpoint();)
 
-  AsyncLogWriter* aio_writer = AsyncLogWriter::instance();
-  if (aio_writer) {
-    aio_writer->stop();
-  }
   LogConfiguration::close();
 
   VM_Crac cr(fd_arr, obj_arr, dry_run, (bufferedStream*)jcmd_stream);
@@ -774,9 +769,6 @@ Handle crac::checkpoint(jarray fd_arr, jobjectArray obj_arr, bool dry_run, jlong
   Universe::heap()->after_restore();
 
   LogConfiguration::reopen();
-  if (aio_writer) {
-    aio_writer->resume();
-  }
 
   JFR_ONLY(Jfr::after_restore();)
 
